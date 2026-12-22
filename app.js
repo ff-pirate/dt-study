@@ -1,0 +1,289 @@
+/* Deutsch Trainer study mode (spike S1, D120). Plain JavaScript, no build step, no libraries.
+   Reads data/cards.json (blocks made by scripts/build_miniapp_bundle.py) and lays the card out full screen. */
+"use strict";
+(() => {
+  const tg = (window.Telegram && window.Telegram.WebApp) || null;
+  const $ = (id) => document.getElementById(id);
+  const MIN_SIZE = 17, MAX_SIZE = 34, EXT_SIZE = 17;
+
+  const state = { cards: [], i: 0, view: "f", lang: "both", awake: false, full: true, native: true, manifest: null, sw: "not started" };
+  const diag = { wake: "not used", fullscreen: "not requested", native: "off", errors: [] };
+  let lock = null;
+
+  function load() {
+    try {
+      const saved = JSON.parse(localStorage.getItem("dt-study") || "{}");
+      for (const key of ["i", "view", "lang", "awake", "full", "native"]) if (key in saved) state[key] = saved[key];
+    } catch (e) { /* storage may be unavailable; defaults are fine */ }
+  }
+  function save() {
+    try {
+      const { i, view, lang, awake, full, native } = state;
+      localStorage.setItem("dt-study", JSON.stringify({ i, view, lang, awake, full, native }));
+    } catch (e) { /* ignore */ }
+  }
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function lines(cls, list) {
+    const box = el("div", cls);
+    for (const line of list) if (line) box.appendChild(el("div", "", line));
+    return box;
+  }
+
+  function renderBlock(b) {
+    switch (b.t) {
+      case "word": return el("div", "word", b.text);
+      case "forms": return el("div", "forms", b.text);
+      case "gov": return lines("gov", b.lines);
+      case "meaning": return lines("meaning", b.lines);
+      case "quiet": return lines("quiet", b.lines);
+      case "related": return lines("related", b.lines);
+      case "note": return el("div", "note", b.text);
+      case "footer": return el("div", "footer", b.text);
+      case "colloc": {
+        const box = el("div", "colloc");
+        for (const item of b.items) {
+          const row = el("div", "item");
+          row.appendChild(el("div", "de" + (item.key ? " key" : ""), item.de));
+          row.appendChild(el("div", "tr", item.tr));
+          if (item.note) row.appendChild(el("div", "note", item.note));
+          box.appendChild(row);
+        }
+        return box;
+      }
+      case "example": {
+        const box = el("div", "example");
+        box.appendChild(el("div", "de" + (b.key ? " key" : ""), b.de));
+        for (const t of b.tr) box.appendChild(el("div", "tr", t));
+        if (b.note) box.appendChild(el("div", "note", b.note));
+        return box;
+      }
+      case "question": {
+        const box = el("div", "question");
+        box.appendChild(el("div", "note", b.cue));
+        box.appendChild(el("div", "de", b.de));
+        for (const t of b.tr) box.appendChild(el("div", "tr", t));
+        return box;
+      }
+      default: return el("div", "", "");
+    }
+  }
+
+  /* Largest font size (px) at which the focus card fits without scrolling; the extended card uses a fixed size. */
+  function fit(card) {
+    if (state.view === "e") {
+      card.classList.add("long");
+      card.style.setProperty("--size", EXT_SIZE + "px");
+      return EXT_SIZE;
+    }
+    card.classList.remove("long");
+    let size = MAX_SIZE;
+    for (; size > MIN_SIZE; size -= 1) {
+      card.style.setProperty("--size", size + "px");
+      if (card.scrollHeight <= card.clientHeight + 1) break;
+    }
+    card.style.setProperty("--size", size + "px");
+    return size;
+  }
+
+  function show() {
+    const data = state.cards[state.i];
+    if (!data) return;
+    const card = $("card");
+    card.replaceChildren(...data[state.view][state.lang].map(renderBlock));
+    card.scrollTop = 0;
+    const size = fit(card);
+    diag.lastSize = size;
+    $("pos").textContent = `${state.i + 1} / ${state.cards.length}`;
+    $("v-f").classList.toggle("on", state.view === "f");
+    $("v-e").classList.toggle("on", state.view === "e");
+    save();
+  }
+
+  function go(step) {
+    const n = state.cards.length;
+    if (!n) return;
+    state.i = (state.i + step + n) % n;
+    if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred("light");
+    show();
+  }
+  function exit() {
+    if (tg && tg.close) tg.close();
+    else if (history.length > 1) history.back();
+  }
+  function setView(view) { state.view = view; show(); }
+
+  /* ----- screen on ----- */
+  async function awakeOn() {
+    if ("wakeLock" in navigator) {
+      try {
+        lock = await navigator.wakeLock.request("screen");
+        diag.wake = "Wake Lock held";
+        lock.addEventListener("release", () => { diag.wake = "Wake Lock released"; lock = null; });
+        return;
+      } catch (e) { diag.wake = "Wake Lock refused (" + e.name + ")"; }
+    } else {
+      diag.wake = "Wake Lock API missing";
+    }
+    const ok = await KeepAwakeVideo.start();
+    diag.wake += ok ? "; video fallback playing" : "; video fallback blocked (needs a tap)";
+  }
+  function awakeOff() {
+    if (lock) { lock.release(); lock = null; }
+    KeepAwakeVideo.stop();
+    diag.wake = "off";
+  }
+  async function applyAwake() { if (state.awake) await awakeOn(); else awakeOff(); }
+
+  /* ----- Telegram integration ----- */
+  function nativeSupported() {
+    return !!(tg && tg.MainButton && tg.SecondaryButton && tg.BackButton && tg.isVersionAtLeast && tg.isVersionAtLeast("7.10"));
+  }
+  function applyButtons() {
+    const useNative = state.native && nativeSupported();
+    $("bar").hidden = useNative;
+    diag.native = useNative ? "native buttons" : (tg ? "page buttons (native off or too old)" : "page buttons (not in Telegram)");
+    if (!tg || !nativeSupported()) return;
+    if (useNative) {
+      tg.MainButton.setParams({ text: "Next \u203A", is_visible: true });
+      tg.SecondaryButton.setParams({ text: "\u2039 Back", is_visible: true, position: "left" });
+      tg.BackButton.show();
+    } else {
+      tg.MainButton.hide();
+      tg.SecondaryButton.hide();
+      tg.BackButton.show();
+    }
+  }
+  function applyFullscreen() {
+    if (!tg) return;
+    try {
+      if (state.full && tg.isVersionAtLeast("8.0") && !tg.isFullscreen) { tg.requestFullscreen(); diag.fullscreen = "requested"; }
+      else if (!state.full && tg.isFullscreen) { tg.exitFullscreen(); diag.fullscreen = "left"; }
+    } catch (e) { diag.fullscreen = "error " + e.message; }
+  }
+  function startTelegram() {
+    if (!tg) return;
+    tg.ready();
+    tg.expand();
+    if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
+    tg.MainButton.onClick(() => go(1));
+    if (tg.SecondaryButton) tg.SecondaryButton.onClick(() => go(-1));
+    tg.BackButton.onClick(exit);
+    tg.onEvent("fullscreenChanged", () => { diag.fullscreen = tg.isFullscreen ? "on" : "off"; show(); });
+    tg.onEvent("fullscreenFailed", (e) => { diag.fullscreen = "failed (" + ((e && e.error) || "?") + ")"; });
+    for (const name of ["viewportChanged", "safeAreaChanged", "contentSafeAreaChanged"]) tg.onEvent(name, () => show());
+    applyButtons();
+    applyFullscreen();
+  }
+
+  /* ----- report for the owner to send back ----- */
+  function fitAll() {
+    const card = $("card");
+    const view = state.view, i = state.i;
+    const sizes = [], long = [];
+    state.view = "f";
+    state.cards.forEach((c, idx) => { state.i = idx; card.replaceChildren(...c.f[state.lang].map(renderBlock)); sizes.push(fit(card)); });
+    state.view = "e";
+    state.cards.forEach((c, idx) => {
+      state.i = idx; card.replaceChildren(...c.e[state.lang].map(renderBlock)); fit(card);
+      if (card.scrollHeight > card.clientHeight + 1) long.push(c.lemma);
+    });
+    state.view = view; state.i = i; show();
+    return { sizes, long };
+  }
+  function report() {
+    const f = fitAll();
+    const safe = tg && tg.safeAreaInset ? JSON.stringify(tg.safeAreaInset) : "n/a";
+    const content = tg && tg.contentSafeAreaInset ? JSON.stringify(tg.contentSafeAreaInset) : "n/a";
+    const out = [
+      `data version: ${state.manifest ? state.manifest.data_version : "?"}  app ${state.manifest ? state.manifest.app_version : "?"}`,
+      `Telegram: ${tg ? tg.version + " on " + tg.platform : "not inside Telegram"}`,
+      `screen: ${window.innerWidth}x${window.innerHeight} px, card area ${$("card").clientHeight} px, scheme ${tg ? tg.colorScheme : "?"}`,
+      `safe area ${safe}, content safe area ${content}`,
+      `full screen: ${tg ? (tg.isFullscreen ? "on" : "off") : "n/a"} (${diag.fullscreen})`,
+      `buttons: ${diag.native}`,
+      `keep screen on: ${diag.wake}`,
+      `offline cache: ${state.sw}, online ${navigator.onLine}`,
+      `focus font size per card (max ${MAX_SIZE}, min ${MIN_SIZE}): ${f.sizes.join(" ")}`,
+      `More view scrolls inside the card for ${f.long.length} of ${state.cards.length} cards (expected for long cards)`,
+    ];
+    if (diag.errors.length) out.push("errors: " + diag.errors.join(" | "));
+    return out.join("\n");
+  }
+
+  /* ----- wiring ----- */
+  function openSheet() {
+    $("awake").checked = state.awake;
+    $("full").checked = state.full;
+    $("native").checked = state.native;
+    for (const b of document.querySelectorAll("#langs button")) b.classList.toggle("on", b.dataset.lang === state.lang);
+    $("sheet").hidden = false;
+    $("report").textContent = report();
+  }
+  function wire() {
+    $("next").onclick = () => go(1);
+    $("prev").onclick = () => go(-1);
+    $("exit").onclick = exit;
+    $("v-f").onclick = () => setView("f");
+    $("v-e").onclick = () => setView("e");
+    $("gear").onclick = openSheet;
+    $("close").onclick = () => { $("sheet").hidden = true; };
+    $("copy").onclick = async () => {
+      const text = $("report").textContent;
+      try { await navigator.clipboard.writeText(text); $("copy").textContent = "Copied"; }
+      catch (e) { $("copy").textContent = "Select and copy by hand"; }
+    };
+    $("awake").onchange = async (e) => { state.awake = e.target.checked; save(); await applyAwake(); $("report").textContent = report(); };
+    $("full").onchange = (e) => { state.full = e.target.checked; save(); applyFullscreen(); };
+    $("native").onchange = (e) => { state.native = e.target.checked; save(); applyButtons(); show(); };
+    for (const b of document.querySelectorAll("#langs button")) b.onclick = () => { state.lang = b.dataset.lang; save(); openSheet(); show(); };
+    // swipe left / right
+    let x0 = 0, y0 = 0;
+    const card = $("card");
+    card.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+    card.addEventListener("touchend", (e) => {
+      const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+      if (Math.abs(dx) > 60 && Math.abs(dy) < 45) go(dx < 0 ? 1 : -1);
+    }, { passive: true });
+    document.addEventListener("keydown", (e) => { if (e.key === "ArrowRight") go(1); if (e.key === "ArrowLeft") go(-1); });
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && state.awake) applyAwake(); });
+    // a video fallback may need one touch to be allowed to play
+    document.addEventListener("pointerdown", () => { if (state.awake && !lock && !KeepAwakeVideo.active()) applyAwake(); }, { once: true });
+  }
+
+  async function registerWorker() {
+    if (!("serviceWorker" in navigator)) { state.sw = "service workers not supported"; return; }
+    try {
+      const reg = await navigator.serviceWorker.register("sw.js");
+      await navigator.serviceWorker.ready;
+      const names = await caches.keys();
+      state.sw = `ready (${reg.active ? "active" : "waiting"}), caches: ${names.length}`;
+    } catch (e) { state.sw = "failed: " + e.message; diag.errors.push("sw " + e.message); }
+  }
+
+  async function main() {
+    load();
+    wire();
+    try {
+      const res = await fetch("data/cards.json");
+      state.cards = (await res.json()).cards;
+      state.manifest = await (await fetch("data/manifest.json")).json();
+    } catch (e) {
+      $("card").textContent = "Cards could not be loaded. Open once with a connection.";
+      diag.errors.push("data " + e.message);
+      return;
+    }
+    if (state.i >= state.cards.length) state.i = 0;
+    startTelegram();
+    if (!tg) applyButtons();
+    show();
+    registerWorker();
+    if (state.awake) applyAwake();
+  }
+  main();
+})();
