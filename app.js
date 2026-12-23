@@ -5,26 +5,26 @@
   const tg = (window.Telegram && window.Telegram.WebApp) || null;
   const $ = (id) => document.getElementById(id);
   const MIN_SIZE = 17, MAX_SIZE = 34, EXT_SIZE = 17;
-  const PAGE_VERSION = "S1.3";
+  const PAGE_VERSION = "S1.4";
   const GUESS_SAFE = 34, GUESS_CONTENT = 38;  // used in full screen when Telegram reports no insets (px)
   const LANG_LABEL = { both: "RU+EN", ru: "RU", en: "EN" }, LANG_NEXT = { both: "ru", ru: "en", en: "both" };
   const IDLE_MS = 10 * 60 * 1000;  // the screen lock is released after this long without a touch
   const OUT_MS = 90, IN_MS = 130;  // card slide: out, then in
 
-  const state = { cards: [], i: 0, view: "f", lang: "both", awake: true, full: true, native: true, top: 0, manifest: null, sw: "not started" };
+  const state = { cards: [], i: 0, view: "f", lang: "both", awake: true, full: true, native: true, top: 0, imm: false, manifest: null, sw: "not started" };
   const diag = { layout: "not measured", wake: "not used", fullscreen: "not requested", native: "off", errors: [] };
   let lock = null, idleTimer = null, idleReleased = false, busy = false;
 
   function load() {
     try {
       const saved = JSON.parse(localStorage.getItem("dt-study-2") || "{}");
-      for (const key of ["i", "view", "lang", "awake", "full", "native", "top"]) if (key in saved) state[key] = saved[key];
+      for (const key of ["i", "view", "lang", "awake", "full", "native", "top", "imm"]) if (key in saved) state[key] = saved[key];
     } catch (e) { /* storage may be unavailable; defaults are fine */ }
   }
   function save() {
     try {
-      const { i, view, lang, awake, full, native, top } = state;
-      localStorage.setItem("dt-study-2", JSON.stringify({ i, view, lang, awake, full, native, top }));
+      const { i, view, lang, awake, full, native, top, imm } = state;
+      localStorage.setItem("dt-study-2", JSON.stringify({ i, view, lang, awake, full, native, top, imm }));
     } catch (e) { /* ignore */ }
   }
 
@@ -114,6 +114,26 @@
   }
   function refresh() { layout(); show(); }
 
+  /* Immersive: the page hides its own controls (Telegram's Back pill, menu capsule and status bar stay; the page cannot
+     remove them). A thin line at the bottom shows the place; double-tap the card to bring the controls back. */
+  function hint(text) {
+    toast(text);
+    setTimeout(() => { if ($("toast").textContent === text) toast(""); }, 2800);
+  }
+  function applyImmersive() {
+    document.body.classList.toggle("immersive", state.imm);
+    applyButtons();
+    show();
+  }
+  let lastToggle = 0;
+  function setImmersive(on, announce) {
+    lastToggle = Date.now();
+    state.imm = on;
+    save();
+    applyImmersive();
+    if (announce) hint(on ? "Controls hidden. Double-tap the card to show them. Swipe up for More, down for Focus." : "");
+  }
+
   function show() {
     const data = state.cards[state.i];
     if (!data) return;
@@ -123,6 +143,7 @@
     const size = fit(card);
     diag.lastSize = size;
     $("pos").textContent = `${state.i + 1} / ${state.cards.length}`;
+    $("prog").firstElementChild.style.width = `${((state.i + 1) / state.cards.length) * 100}%`;
     $("lang").textContent = LANG_LABEL[state.lang] || "RU+EN";
     $("v-f").classList.toggle("on", state.view === "f");
     $("v-e").classList.toggle("on", state.view === "e");
@@ -222,7 +243,7 @@
     $("bar").hidden = useNative;
     diag.native = useNative ? "native buttons" : (tg ? "page buttons (native off or too old)" : "page buttons (not in Telegram)");
     if (!tg || !nativeSupported()) return;
-    if (useNative) {
+    if (useNative && !state.imm) {
       tg.MainButton.setParams({ text: "Next \u203A", is_visible: true });
       tg.SecondaryButton.setParams({ text: "\u2039 Back", is_visible: true, position: "left" });
       tg.BackButton.show();
@@ -283,6 +304,7 @@
       `layout: ${diag.layout}`,
       `buttons: ${diag.native}`,
       `keep screen on: ${state.awake ? "on" : "off"}, ${diag.wake} (limit 10 min idle)`,
+      `immersive: ${state.imm ? "on" : "off"} (double-tap the card)`,
       `animation: ${reduceMotion() ? "off (reduced motion)" : "on"}`,
       `offline cache: ${state.sw}, online ${navigator.onLine}`,
       `focus font size per card (max ${MAX_SIZE}, min ${MIN_SIZE}): ${f.sizes.join(" ")}`,
@@ -297,6 +319,7 @@
     $("awake").checked = state.awake;
     $("full").checked = state.full;
     $("native").checked = state.native;
+    $("imm").checked = state.imm;
     for (const b of document.querySelectorAll("#langs button")) b.classList.toggle("on", b.dataset.lang === state.lang);
     $("sheet").hidden = false;
     $("report").textContent = report();
@@ -319,10 +342,13 @@
     $("full").onchange = (e) => { state.full = e.target.checked; save(); applyFullscreen(); };
     $("top-less").onclick = () => { state.top = Math.max(-16, state.top - 4); save(); refresh(); };
     $("top-more").onclick = () => { state.top = Math.min(40, state.top + 4); save(); refresh(); };
+    $("imm").onchange = (e) => { setImmersive(e.target.checked, false); $("report").textContent = report(); };
+    // a touch double-tap may also raise dblclick: ignore that second event
+    $("card").addEventListener("dblclick", () => { if (Date.now() - lastToggle > 800) setImmersive(!state.imm, true); });
     $("native").onchange = (e) => { state.native = e.target.checked; save(); applyButtons(); show(); };
     for (const b of document.querySelectorAll("#langs button")) b.onclick = () => { state.lang = b.dataset.lang; save(); openSheet(); show(); };
     // swipe left / right: the card follows the finger, then slides away (or springs back)
-    let x0 = 0, y0 = 0, drag = false, tracking = false;
+    let x0 = 0, y0 = 0, t0 = 0, top0 = 0, drag = false, tracking = false, lastTap = 0, lastX = 0, lastY = 0;
     const card = $("card");
     const spring = () => {
       card.style.transition = `transform ${IN_MS}ms ease-out, opacity ${IN_MS}ms ease-out`;
@@ -332,7 +358,7 @@
     };
     card.addEventListener("touchstart", (e) => {
       if (busy) return;
-      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; drag = false; tracking = true;
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); top0 = card.scrollTop; drag = false; tracking = true;
     }, { passive: true });
     card.addEventListener("touchmove", (e) => {
       if (!tracking || busy) return;
@@ -350,6 +376,15 @@
       const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
       if (Math.abs(dx) > 60 && Math.abs(dy) < 60) go(dx < 0 ? 1 : -1);
       else if (drag) spring();
+      else if (state.imm && Math.abs(dy) > 80 && Math.abs(dx) < 40) {
+        // hidden controls: swipe up shows More, swipe down (from the top of the card) shows Focus
+        if (dy < 0 && state.view === "f") setView("e");
+        else if (dy > 0 && state.view === "e" && top0 === 0) setView("f");
+      } else if (Math.abs(dx) < 10 && Math.abs(dy) < 10 && Date.now() - t0 < 300) {
+        const now = Date.now();
+        if (now - lastTap < 350 && Math.abs(x0 - lastX) < 40 && Math.abs(y0 - lastY) < 40) { lastTap = 0; setImmersive(!state.imm, true); }
+        else { lastTap = now; lastX = x0; lastY = y0; }
+      }
       drag = false;
     }, { passive: true });
     card.addEventListener("touchcancel", () => { tracking = false; if (drag) spring(); drag = false; }, { passive: true });
@@ -385,6 +420,7 @@
     if (state.i >= state.cards.length) state.i = 0;
     startTelegram();
     if (!tg) applyButtons();
+    applyImmersive();
     refresh();
     registerWorker();
     if (state.awake) applyAwake();

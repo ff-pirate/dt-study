@@ -20,6 +20,7 @@
     <button id="gear" type="button" aria-label="Settings">&#9881;</button>
   </header>
   <main id="card" tabindex="-1"></main>
+  <div id="prog" aria-hidden="true"><i></i></div>
   <div id="toast" role="status" hidden></div>
   <footer id="bar" hidden>
     <button id="prev" type="button">&#8249; Back</button>
@@ -40,6 +41,7 @@
     </div>
     <label class="row"><span>Keep screen on <small>(off after 10 min idle)</small></span><input id="awake" type="checkbox"></label>
     <label class="row"><span>Full screen</span><input id="full" type="checkbox"></label>
+    <label class="row"><span>Immersive <small>(hide controls, double-tap the card)</small></span><input id="imm" type="checkbox"></label>
     <div class="row"><span>Top space <small>(full screen)</small></span><span class="step"><button id="top-less" type="button" aria-label="Less top space">&#8722;</button><b id="topval">0</b><button id="top-more" type="button" aria-label="More top space">+</button></span></div>
     <label class="row"><span>Native bottom buttons</span><input id="native" type="checkbox"></label>
     <h3>Test report</h3>

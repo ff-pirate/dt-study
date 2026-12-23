@@ -69,3 +69,11 @@ body.shared #card { padding-top: 6px; }
 .chip { border: 0; border-radius: 10px; background: var(--surface); color: var(--fg); font-size: 13px; padding: 4px 8px; white-space: nowrap; }
 body.shared #pos { position: absolute; right: 14px; top: calc(var(--safe-top) + var(--head-h) + 2px); pointer-events: none; z-index: 1; }
 body.shared #card { padding-top: 16px; }
+/* immersive: only the card (and a thin position line); Telegram's own controls stay */
+#prog { display: none; position: fixed; left: 0; right: 0; bottom: var(--safe-bottom); height: 2px; z-index: 2; pointer-events: none; }
+#prog i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 120ms; }
+body.immersive #prog { display: block; }
+body.immersive #bar { display: none; }
+body.immersive:not(.shared) #top { display: none; }
+body.immersive.shared #top > * { visibility: hidden; }
+body.immersive #toast { position: fixed; left: 12px; right: 12px; bottom: calc(var(--safe-bottom) + 10px); margin: 0; z-index: 3; }
