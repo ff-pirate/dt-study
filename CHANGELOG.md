@@ -1,5 +1,9 @@
 # Changelog
 
+## Study page S1.3 (2026-12-23, page only, version stays 0.10.3)
+- A language button in the top row (RU+EN, RU, EN, one tap cycles), so the language no longer hides in the gear sheet. In full screen the position (2 / 12) moves to the top right of the card, to leave room for it.
+- Cache `dt-study-v4`; page version S1.3. S1.2 and S1.3 are uploaded together.
+
 ## Study page S1.2 (2026-12-23, page only, version stays 0.10.3)
 Your screenshot: in full screen the page's top bar was drawn under the status bar and Telegram's Back pill and menu capsule, and the card started behind them.
 - The card now starts below Telegram's controls (status bar plus Back and menu row, measured from Telegram; a fixed guess of 72 px when Telegram reports nothing).
