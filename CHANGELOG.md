@@ -1,5 +1,12 @@
 # Changelog
 
+## Study page S1.2 (2026-12-23, page only, version stays 0.10.3)
+Your screenshot: in full screen the page's top bar was drawn under the status bar and Telegram's Back pill and menu capsule, and the card started behind them.
+- The card now starts below Telegram's controls (status bar plus Back and menu row, measured from Telegram; a fixed guess of 72 px when Telegram reports nothing).
+- The small page controls (position, Focus/More, settings) now sit in the free middle of Telegram's own control row, so they take no extra row.
+- New "Top space" setting in the gear sheet (minus and plus, 4 px steps) to fine tune on your phone. The report shows the measured values.
+- Cache `dt-study-v3`; page version S1.2.
+
 ## Study page S1.1 (2026-12-23, page only, version stays 0.10.3)
 After your S1 test (RQ-54, D120): the page changed, the bot and the image did not, so no release is needed: upload the page files to `dt-study` (GitHub Pages).
 - **Swipe with animation:** the card follows the finger, then slides out and the next one slides in; Next and Back slide the same way; a short drag springs back. Reduced motion in the phone settings turns it off.

@@ -5,7 +5,9 @@
   --accent: var(--tg-theme-button-color, #2481cc);
   --accent-fg: var(--tg-theme-button-text-color, #ffffff);
   --surface: var(--tg-theme-secondary-bg-color, #f0f2f5);
-  --safe-top: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px));
+  --safe-top: 0px;
+  --head-h: 0px;
+  --pill: 84px;  /* room for the Back pill (left) and the menu capsule (right) that Telegram draws in full screen */
   --safe-bottom: var(--tg-safe-area-inset-bottom, 0px);
   --safe-left: var(--tg-safe-area-inset-left, 0px);
   --safe-right: var(--tg-safe-area-inset-right, 0px);
@@ -55,3 +57,12 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); o
 #toast[hidden] { display: none; }
 .row small { color: var(--hint); font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { #card { transition: none !important; } }
+/* full screen: the page controls share Telegram's control row, between its Back pill and its menu capsule */
+body.shared #top { height: var(--head-h); min-height: 0; padding: 0 var(--pill); justify-content: center; gap: 6px; }
+body.shared #pos { min-width: 0; font-size: 12px; }
+body.shared .seg button { padding: 3px 8px; font-size: 13px; }
+body.shared #gear { padding: 0 4px; font-size: 18px; }
+body.shared #card { padding-top: 6px; }
+.step { display: inline-flex; align-items: center; gap: 10px; }
+.step b { min-width: 34px; text-align: center; font-weight: 600; }
+.step button { width: 40px; padding: 8px 0; }

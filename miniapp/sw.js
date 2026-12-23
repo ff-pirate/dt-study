@@ -1,6 +1,6 @@
 /* Offline cache for the study page (spike S1): serve from the cache, refresh it in the background. */
 "use strict";
-const CACHE = "dt-study-v2";
+const CACHE = "dt-study-v3";
 const FILES = ["./", "index.html", "style.css", "app.js", "keepawake.js", "data/cards.json", "data/manifest.json"];
 const TELEGRAM_SCRIPT = "https://telegram.org/js/telegram-web-app.js";
 

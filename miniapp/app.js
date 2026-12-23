@@ -5,24 +5,25 @@
   const tg = (window.Telegram && window.Telegram.WebApp) || null;
   const $ = (id) => document.getElementById(id);
   const MIN_SIZE = 17, MAX_SIZE = 34, EXT_SIZE = 17;
-  const PAGE_VERSION = "S1.1";
+  const PAGE_VERSION = "S1.2";
+  const GUESS_SAFE = 34, GUESS_CONTENT = 38;  // used in full screen when Telegram reports no insets (px)
   const IDLE_MS = 10 * 60 * 1000;  // the screen lock is released after this long without a touch
   const OUT_MS = 90, IN_MS = 130;  // card slide: out, then in
 
-  const state = { cards: [], i: 0, view: "f", lang: "both", awake: true, full: true, native: true, manifest: null, sw: "not started" };
-  const diag = { wake: "not used", fullscreen: "not requested", native: "off", errors: [] };
+  const state = { cards: [], i: 0, view: "f", lang: "both", awake: true, full: true, native: true, top: 0, manifest: null, sw: "not started" };
+  const diag = { layout: "not measured", wake: "not used", fullscreen: "not requested", native: "off", errors: [] };
   let lock = null, idleTimer = null, idleReleased = false, busy = false;
 
   function load() {
     try {
       const saved = JSON.parse(localStorage.getItem("dt-study-2") || "{}");
-      for (const key of ["i", "view", "lang", "awake", "full", "native"]) if (key in saved) state[key] = saved[key];
+      for (const key of ["i", "view", "lang", "awake", "full", "native", "top"]) if (key in saved) state[key] = saved[key];
     } catch (e) { /* storage may be unavailable; defaults are fine */ }
   }
   function save() {
     try {
-      const { i, view, lang, awake, full, native } = state;
-      localStorage.setItem("dt-study-2", JSON.stringify({ i, view, lang, awake, full, native }));
+      const { i, view, lang, awake, full, native, top } = state;
+      localStorage.setItem("dt-study-2", JSON.stringify({ i, view, lang, awake, full, native, top }));
     } catch (e) { /* ignore */ }
   }
 
@@ -93,6 +94,24 @@
     card.style.setProperty("--size", size + "px");
     return size;
   }
+
+  /* In full screen Telegram draws its own controls (status bar, Back, the menu capsule) over the page. The card
+     starts below them; the small page controls sit in the free middle of Telegram's control row. */
+  function layout() {
+    const s = (tg && tg.safeAreaInset) || {}, c = (tg && tg.contentSafeAreaInset) || {};
+    const full = !!(tg && tg.isFullscreen);
+    let safe = s.top || 0, content = c.top || 0, guessed = false;
+    if (full && safe + content < 40) { safe = GUESS_SAFE; content = GUESS_CONTENT; guessed = true; }
+    const row = full ? Math.max(30, content + state.top) : 0;
+    const root = document.documentElement.style;
+    root.setProperty("--safe-top", safe + "px");
+    root.setProperty("--head-h", row + "px");
+    document.body.classList.toggle("shared", full);
+    diag.layout = `${full ? "shared row" : "own row"}, status ${safe}px, telegram row ${content}px${guessed ? " (guessed)" : ""}, adjust ${state.top}px`;
+    const label = $("topval");
+    if (label) label.textContent = (state.top > 0 ? "+" : "") + state.top;
+  }
+  function refresh() { layout(); show(); }
 
   function show() {
     const data = state.cards[state.i];
@@ -226,11 +245,12 @@
     tg.MainButton.onClick(() => go(1));
     if (tg.SecondaryButton) tg.SecondaryButton.onClick(() => go(-1));
     tg.BackButton.onClick(exit);
-    tg.onEvent("fullscreenChanged", () => { diag.fullscreen = tg.isFullscreen ? "on" : "off"; show(); });
+    tg.onEvent("fullscreenChanged", () => { diag.fullscreen = tg.isFullscreen ? "on" : "off"; refresh(); });
     tg.onEvent("fullscreenFailed", (e) => { diag.fullscreen = "failed (" + ((e && e.error) || "?") + ")"; });
-    for (const name of ["viewportChanged", "safeAreaChanged", "contentSafeAreaChanged"]) tg.onEvent(name, () => show());
+    for (const name of ["viewportChanged", "safeAreaChanged", "contentSafeAreaChanged"]) tg.onEvent(name, refresh);
     applyButtons();
     applyFullscreen();
+    layout();
   }
 
   /* ----- report for the owner to send back ----- */
@@ -258,6 +278,7 @@
       `screen: ${window.innerWidth}x${window.innerHeight} px, card area ${$("card").clientHeight} px, scheme ${tg ? tg.colorScheme : "?"}`,
       `safe area ${safe}, content safe area ${content}`,
       `full screen: ${tg ? (tg.isFullscreen ? "on" : "off") : "n/a"} (${diag.fullscreen})`,
+      `layout: ${diag.layout}`,
       `buttons: ${diag.native}`,
       `keep screen on: ${state.awake ? "on" : "off"}, ${diag.wake} (limit 10 min idle)`,
       `animation: ${reduceMotion() ? "off (reduced motion)" : "on"}`,
@@ -293,6 +314,8 @@
     };
     $("awake").onchange = async (e) => { state.awake = e.target.checked; save(); await applyAwake(); $("report").textContent = report(); };
     $("full").onchange = (e) => { state.full = e.target.checked; save(); applyFullscreen(); };
+    $("top-less").onclick = () => { state.top = Math.max(-16, state.top - 4); save(); refresh(); };
+    $("top-more").onclick = () => { state.top = Math.min(40, state.top + 4); save(); refresh(); };
     $("native").onchange = (e) => { state.native = e.target.checked; save(); applyButtons(); show(); };
     for (const b of document.querySelectorAll("#langs button")) b.onclick = () => { state.lang = b.dataset.lang; save(); openSheet(); show(); };
     // swipe left / right: the card follows the finger, then slides away (or springs back)
@@ -359,7 +382,7 @@
     if (state.i >= state.cards.length) state.i = 0;
     startTelegram();
     if (!tg) applyButtons();
-    show();
+    refresh();
     registerWorker();
     if (state.awake) applyAwake();
   }

@@ -108,8 +108,10 @@ def test_study_page_polish_keeps_its_promises() -> None:
     assert "prefers-reduced-motion" in script and "prefers-reduced-motion" in style
     assert "touch-action: pan-y" in style  # vertical scroll stays with the browser, horizontal is ours
     assert "min-height: 34px" in style  # compact top bar
+    assert "body.shared #top" in style and "--head-h" in style  # full screen: the controls share the Telegram row
+    assert "contentSafeAreaInset" in script and "top-less" in script  # the card starts below Telegram's controls
     worker = (PAGE / "sw.js").read_text(encoding="utf-8")
-    assert "dt-study-v2" in worker  # a new cache name so phones fetch the changed page
+    assert "dt-study-v3" in worker  # a new cache name so phones fetch the changed page
 
 
 def test_the_committed_bundle_is_current(built: dict[str, object]) -> None:

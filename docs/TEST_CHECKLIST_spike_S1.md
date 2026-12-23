@@ -24,6 +24,7 @@ If a step fails, send the report and one sentence about what you saw. Known unkn
 1. Upload `index.html`, `style.css`, `app.js`, `sw.js` to `dt-study` (replace), commit. Wait 1 to 2 minutes.
 2. Open `/study` twice (the first load may show the old page from the cache; the second shows the new one). The report must start with "page S1.1".
 3. Swipe: the card follows your finger, slides out, the next one slides in. A short drag springs back. The buttons slide the same way.
-4. Bars: top and bottom are thinner. If you use the native Telegram buttons, switch "Native bottom buttons" off in the gear sheet to see the compact page buttons.
+4. (S1.2) Top: the card starts below the Telegram Back pill and menu capsule; position, Focus/More and the gear sit in the middle of that row. Adjust with Top space in the gear sheet if it is too tight or too loose, and tell me the final value.
+4b. Bars: top and bottom are thinner. If you use the native Telegram buttons, switch "Native bottom buttons" off in the gear sheet to see the compact page buttons.
 5. Screen: on without touching the switch. Leave the phone for 10 minutes: a note says the screen may sleep; a touch turns it on again.
 6. Paste the report again.
