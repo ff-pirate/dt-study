@@ -5,21 +5,26 @@
   const tg = (window.Telegram && window.Telegram.WebApp) || null;
   const $ = (id) => document.getElementById(id);
   const MIN_SIZE = 17, MAX_SIZE = 34, EXT_SIZE = 17;
+  const PAGE_VERSION = "S1.3";
+  const GUESS_SAFE = 34, GUESS_CONTENT = 38;  // used in full screen when Telegram reports no insets (px)
+  const LANG_LABEL = { both: "RU+EN", ru: "RU", en: "EN" }, LANG_NEXT = { both: "ru", ru: "en", en: "both" };
+  const IDLE_MS = 10 * 60 * 1000;  // the screen lock is released after this long without a touch
+  const OUT_MS = 90, IN_MS = 130;  // card slide: out, then in
 
-  const state = { cards: [], i: 0, view: "f", lang: "both", awake: false, full: true, native: true, manifest: null, sw: "not started" };
-  const diag = { wake: "not used", fullscreen: "not requested", native: "off", errors: [] };
-  let lock = null;
+  const state = { cards: [], i: 0, view: "f", lang: "both", awake: true, full: true, native: true, top: 0, manifest: null, sw: "not started" };
+  const diag = { layout: "not measured", wake: "not used", fullscreen: "not requested", native: "off", errors: [] };
+  let lock = null, idleTimer = null, idleReleased = false, busy = false;
 
   function load() {
     try {
-      const saved = JSON.parse(localStorage.getItem("dt-study") || "{}");
-      for (const key of ["i", "view", "lang", "awake", "full", "native"]) if (key in saved) state[key] = saved[key];
+      const saved = JSON.parse(localStorage.getItem("dt-study-2") || "{}");
+      for (const key of ["i", "view", "lang", "awake", "full", "native", "top"]) if (key in saved) state[key] = saved[key];
     } catch (e) { /* storage may be unavailable; defaults are fine */ }
   }
   function save() {
     try {
-      const { i, view, lang, awake, full, native } = state;
-      localStorage.setItem("dt-study", JSON.stringify({ i, view, lang, awake, full, native }));
+      const { i, view, lang, awake, full, native, top } = state;
+      localStorage.setItem("dt-study-2", JSON.stringify({ i, view, lang, awake, full, native, top }));
     } catch (e) { /* ignore */ }
   }
 
@@ -91,6 +96,24 @@
     return size;
   }
 
+  /* In full screen Telegram draws its own controls (status bar, Back, the menu capsule) over the page. The card
+     starts below them; the small page controls sit in the free middle of Telegram's control row. */
+  function layout() {
+    const s = (tg && tg.safeAreaInset) || {}, c = (tg && tg.contentSafeAreaInset) || {};
+    const full = !!(tg && tg.isFullscreen);
+    let safe = s.top || 0, content = c.top || 0, guessed = false;
+    if (full && safe + content < 40) { safe = GUESS_SAFE; content = GUESS_CONTENT; guessed = true; }
+    const row = full ? Math.max(30, content + state.top) : 0;
+    const root = document.documentElement.style;
+    root.setProperty("--safe-top", safe + "px");
+    root.setProperty("--head-h", row + "px");
+    document.body.classList.toggle("shared", full);
+    diag.layout = `${full ? "shared row" : "own row"}, status ${safe}px, telegram row ${content}px${guessed ? " (guessed)" : ""}, adjust ${state.top}px`;
+    const label = $("topval");
+    if (label) label.textContent = (state.top > 0 ? "+" : "") + state.top;
+  }
+  function refresh() { layout(); show(); }
+
   function show() {
     const data = state.cards[state.i];
     if (!data) return;
@@ -100,17 +123,41 @@
     const size = fit(card);
     diag.lastSize = size;
     $("pos").textContent = `${state.i + 1} / ${state.cards.length}`;
+    $("lang").textContent = LANG_LABEL[state.lang] || "RU+EN";
     $("v-f").classList.toggle("on", state.view === "f");
     $("v-e").classList.toggle("on", state.view === "e");
     save();
   }
 
+  function reduceMotion() {
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+  /* Next / Back: the card slides out, the next one slides in from the other side. A swipe has already moved
+     the card with the finger, so the slide continues from where it is. */
   function go(step) {
     const n = state.cards.length;
-    if (!n) return;
-    state.i = (state.i + step + n) % n;
+    if (!n || busy) return;
+    const next = (state.i + step + n) % n;
     if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred("light");
-    show();
+    const card = $("card");
+    if (reduceMotion() || n === 1) { state.i = next; show(); return; }
+    busy = true;
+    const dir = step > 0 ? -1 : 1;  // the card leaves to the left on Next
+    const far = Math.round(card.clientWidth * 0.3);
+    card.style.transition = `transform ${OUT_MS}ms ease-in, opacity ${OUT_MS}ms ease-in`;
+    card.style.transform = `translateX(${dir * far}px)`;
+    card.style.opacity = "0";
+    setTimeout(() => {
+      state.i = next;
+      show();
+      card.style.transition = "none";
+      card.style.transform = `translateX(${-dir * far}px)`;
+      void card.offsetWidth;  // apply the start position before the slide in
+      card.style.transition = `transform ${IN_MS}ms ease-out, opacity ${IN_MS}ms ease-out`;
+      card.style.transform = "";
+      card.style.opacity = "";
+      setTimeout(() => { card.style.transition = ""; busy = false; }, IN_MS + 20);
+    }, OUT_MS);
   }
   function exit() {
     if (tg && tg.close) tg.close();
@@ -138,7 +185,33 @@
     KeepAwakeVideo.stop();
     diag.wake = "off";
   }
-  async function applyAwake() { if (state.awake) await awakeOn(); else awakeOff(); }
+  function toast(text) {
+    const t = $("toast");
+    t.textContent = text;
+    t.hidden = !text;
+  }
+  function idleStop() {
+    idleReleased = true;
+    awakeOff();
+    diag.wake = "released after 10 min idle (a touch turns it on again)";
+    toast("Screen may sleep now (10 min without a touch). Touch the card to keep it on.");
+  }
+  function armIdle() {
+    clearTimeout(idleTimer);
+    idleTimer = state.awake ? setTimeout(idleStop, IDLE_MS) : null;
+  }
+  /* Any touch or key restarts the 10 minutes, and brings the lock back if the timer had released it. */
+  function activity() {
+    if (!state.awake) return;
+    if (idleReleased) { idleReleased = false; toast(""); applyAwake(); return; }
+    armIdle();
+  }
+  async function applyAwake() {
+    idleReleased = false;
+    toast("");
+    if (state.awake) await awakeOn(); else awakeOff();
+    armIdle();
+  }
 
   /* ----- Telegram integration ----- */
   function nativeSupported() {
@@ -174,11 +247,12 @@
     tg.MainButton.onClick(() => go(1));
     if (tg.SecondaryButton) tg.SecondaryButton.onClick(() => go(-1));
     tg.BackButton.onClick(exit);
-    tg.onEvent("fullscreenChanged", () => { diag.fullscreen = tg.isFullscreen ? "on" : "off"; show(); });
+    tg.onEvent("fullscreenChanged", () => { diag.fullscreen = tg.isFullscreen ? "on" : "off"; refresh(); });
     tg.onEvent("fullscreenFailed", (e) => { diag.fullscreen = "failed (" + ((e && e.error) || "?") + ")"; });
-    for (const name of ["viewportChanged", "safeAreaChanged", "contentSafeAreaChanged"]) tg.onEvent(name, () => show());
+    for (const name of ["viewportChanged", "safeAreaChanged", "contentSafeAreaChanged"]) tg.onEvent(name, refresh);
     applyButtons();
     applyFullscreen();
+    layout();
   }
 
   /* ----- report for the owner to send back ----- */
@@ -201,13 +275,15 @@
     const safe = tg && tg.safeAreaInset ? JSON.stringify(tg.safeAreaInset) : "n/a";
     const content = tg && tg.contentSafeAreaInset ? JSON.stringify(tg.contentSafeAreaInset) : "n/a";
     const out = [
-      `data version: ${state.manifest ? state.manifest.data_version : "?"}  app ${state.manifest ? state.manifest.app_version : "?"}`,
+      `page ${PAGE_VERSION}, data version: ${state.manifest ? state.manifest.data_version : "?"}  app ${state.manifest ? state.manifest.app_version : "?"}`,
       `Telegram: ${tg ? tg.version + " on " + tg.platform : "not inside Telegram"}`,
       `screen: ${window.innerWidth}x${window.innerHeight} px, card area ${$("card").clientHeight} px, scheme ${tg ? tg.colorScheme : "?"}`,
       `safe area ${safe}, content safe area ${content}`,
       `full screen: ${tg ? (tg.isFullscreen ? "on" : "off") : "n/a"} (${diag.fullscreen})`,
+      `layout: ${diag.layout}`,
       `buttons: ${diag.native}`,
-      `keep screen on: ${diag.wake}`,
+      `keep screen on: ${state.awake ? "on" : "off"}, ${diag.wake} (limit 10 min idle)`,
+      `animation: ${reduceMotion() ? "off (reduced motion)" : "on"}`,
       `offline cache: ${state.sw}, online ${navigator.onLine}`,
       `focus font size per card (max ${MAX_SIZE}, min ${MIN_SIZE}): ${f.sizes.join(" ")}`,
       `More view scrolls inside the card for ${f.long.length} of ${state.cards.length} cards (expected for long cards)`,
@@ -231,6 +307,7 @@
     $("exit").onclick = exit;
     $("v-f").onclick = () => setView("f");
     $("v-e").onclick = () => setView("e");
+    $("lang").onclick = () => { state.lang = LANG_NEXT[state.lang] || "both"; save(); show(); };
     $("gear").onclick = openSheet;
     $("close").onclick = () => { $("sheet").hidden = true; };
     $("copy").onclick = async () => {
@@ -240,16 +317,43 @@
     };
     $("awake").onchange = async (e) => { state.awake = e.target.checked; save(); await applyAwake(); $("report").textContent = report(); };
     $("full").onchange = (e) => { state.full = e.target.checked; save(); applyFullscreen(); };
+    $("top-less").onclick = () => { state.top = Math.max(-16, state.top - 4); save(); refresh(); };
+    $("top-more").onclick = () => { state.top = Math.min(40, state.top + 4); save(); refresh(); };
     $("native").onchange = (e) => { state.native = e.target.checked; save(); applyButtons(); show(); };
     for (const b of document.querySelectorAll("#langs button")) b.onclick = () => { state.lang = b.dataset.lang; save(); openSheet(); show(); };
-    // swipe left / right
-    let x0 = 0, y0 = 0;
+    // swipe left / right: the card follows the finger, then slides away (or springs back)
+    let x0 = 0, y0 = 0, drag = false, tracking = false;
     const card = $("card");
-    card.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
-    card.addEventListener("touchend", (e) => {
-      const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
-      if (Math.abs(dx) > 60 && Math.abs(dy) < 45) go(dx < 0 ? 1 : -1);
+    const spring = () => {
+      card.style.transition = `transform ${IN_MS}ms ease-out, opacity ${IN_MS}ms ease-out`;
+      card.style.transform = "";
+      card.style.opacity = "";
+      setTimeout(() => { if (!busy) card.style.transition = ""; }, IN_MS + 20);
+    };
+    card.addEventListener("touchstart", (e) => {
+      if (busy) return;
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; drag = false; tracking = true;
     }, { passive: true });
+    card.addEventListener("touchmove", (e) => {
+      if (!tracking || busy) return;
+      const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
+      if (!drag && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5) drag = true;
+      if (drag && !reduceMotion()) {
+        card.style.transition = "none";
+        card.style.transform = `translateX(${dx * 0.6}px)`;
+        card.style.opacity = String(1 - Math.min(Math.abs(dx) / card.clientWidth, 0.6));
+      }
+    }, { passive: true });
+    card.addEventListener("touchend", (e) => {
+      if (!tracking) return;
+      tracking = false;
+      const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+      if (Math.abs(dx) > 60 && Math.abs(dy) < 60) go(dx < 0 ? 1 : -1);
+      else if (drag) spring();
+      drag = false;
+    }, { passive: true });
+    card.addEventListener("touchcancel", () => { tracking = false; if (drag) spring(); drag = false; }, { passive: true });
+    for (const name of ["pointerdown", "keydown"]) document.addEventListener(name, activity, { passive: true });
     document.addEventListener("keydown", (e) => { if (e.key === "ArrowRight") go(1); if (e.key === "ArrowLeft") go(-1); });
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && state.awake) applyAwake(); });
     // a video fallback may need one touch to be allowed to play
@@ -281,7 +385,7 @@
     if (state.i >= state.cards.length) state.i = 0;
     startTelegram();
     if (!tg) applyButtons();
-    show();
+    refresh();
     registerWorker();
     if (state.awake) applyAwake();
   }
